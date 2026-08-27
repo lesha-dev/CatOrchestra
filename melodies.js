@@ -7,20 +7,20 @@ const MELODIES_DATA = {
       "id": "round-a",
       "name": "Round A",
       "steps": [
-        { "characterId": "char-0", "soundFile": "sounds/drum.wav",  "delayMs": 0,    "windowMs": 900 },
-        { "characterId": "char-1", "soundFile": "sounds/bass.wav",  "delayMs": 1000, "windowMs": 900 },
-        { "characterId": "char-2", "soundFile": "sounds/lead.wav",  "delayMs": 1000, "windowMs": 900 },
-        { "characterId": "char-3", "soundFile": "sounds/chime.wav", "delayMs": 1000, "windowMs": 900 }
+        { "characterId": "char-0", "soundFile": "sounds/drum.wav",  "delayMs": 0,    "windowMs": 1500 },
+        { "characterId": "char-1", "soundFile": "sounds/bass.wav",  "delayMs": 5000, "windowMs": 1500 },
+        { "characterId": "char-2", "soundFile": "sounds/lead.wav",  "delayMs": 5000, "windowMs": 1500 },
+        { "characterId": "char-3", "soundFile": "sounds/chime.wav", "delayMs": 5000, "windowMs": 1500 }
       ]
     },
     {
       "id": "round-b",
       "name": "Round B",
       "steps": [
-        { "characterId": "char-2", "soundFile": "sounds/lead.wav",  "delayMs": 0,    "windowMs": 900 },
-        { "characterId": "char-0", "soundFile": "sounds/drum.wav",  "delayMs": 800,  "windowMs": 800 },
-        { "characterId": "char-3", "soundFile": "sounds/chime.wav", "delayMs": 1200, "windowMs": 900 },
-        { "characterId": "char-1", "soundFile": "sounds/bass.wav",  "delayMs": 900,  "windowMs": 800 }
+        { "characterId": "char-2", "soundFile": "sounds/lead.wav",  "delayMs": 0,    "windowMs": 1500 },
+        { "characterId": "char-0", "soundFile": "sounds/drum.wav",  "delayMs": 3000, "windowMs": 1500 },
+        { "characterId": "char-3", "soundFile": "sounds/chime.wav", "delayMs": 5000, "windowMs": 1500 },
+        { "characterId": "char-1", "soundFile": "sounds/bass.wav",  "delayMs": 200,  "windowMs": 1500 }
       ]
     }
   ]
