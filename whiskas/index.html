@@ -1,0 +1,496 @@
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+  html, body {
+    touch-action: none;
+    overflow: hidden;
+  }
+  #progress {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: 200px;
+    height: 4px;
+    background: #ddd;
+    border-radius: 2px;
+    overflow: hidden;
+  }
+  #progress-bar {
+    height: 100%;
+    width: 0%;
+    background: #333;
+    transition: width 0.1s linear;
+  }
+  #stage-wrap {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    display: inline-block;
+  }
+  #stage {
+    display: block;
+    transform-origin: top left;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-user-drag: none;
+    pointer-events: none;
+  }
+  #pivot {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 15px;
+    height: 15px;
+    transform: translate(-50%, -50%);
+    display: none;
+  }
+  #pivot::before {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 0;
+    width: 1px;
+    height: 15px;
+    background: grey;
+    transform: translateX(-50%);
+  }
+  #pivot::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 0;
+    height: 1px;
+    width: 15px;
+    background: grey;
+    transform: translateY(-50%);
+  }
+</style>
+<div id="progress"><div id="progress-bar"></div></div>
+<div id="stage-wrap"><img id="stage"><div id="pivot"></div></div>
+
+<script src="animations.js"></script>
+<script>
+  const DEBUG = false;
+
+  const bar = document.getElementById('progress-bar');
+  const progress = document.getElementById('progress');
+  const stage = document.getElementById('stage');
+  const pivot = document.getElementById('pivot');
+  const wrap = document.getElementById('stage-wrap');
+
+  if (DEBUG) {
+    stage.style.border = '1px solid red';
+    pivot.style.display = 'block';
+  }
+
+  const urls = [...new Set(ANIMATIONS.flatMap(animation => animation.frames.map(frame => frame.url)))];
+  const total = urls.length;
+  let loaded = 0;
+  const preloadedImages = [];
+
+  function onFrameLoaded() {
+    loaded++;
+    bar.style.width = (loaded / total * 100) + '%';
+    if (loaded === total) {
+      progress.style.display = 'none';
+      start();
+    }
+  }
+
+  urls.forEach(url => {
+    const img = new Image();
+    img.src = url;
+    preloadedImages.push(img);
+    img.decode().then(onFrameLoaded).catch(onFrameLoaded);
+  });
+
+  let currentAnimation = null;
+  let frameIndex = 0;
+  let direction = 1; // 1 = facing right, -1 = facing left
+  let posX = window.innerWidth / 2;
+  let posY = window.innerHeight / 2;
+  const SPEED_RUN = 200; // pixels per second
+  const SPEED_CRAWL = 50; // pixels per second
+  const PROXIMITY_THRESHOLD = 50; // px padding around the sprite to ignore clicks
+  const CATCH_STOP_DISTANCE = 200; // px before pointer where crawl stops
+  let pointerX = 0, pointerY = 0;
+
+  function isCloseToImage(x, y) {
+    const rect = stage.getBoundingClientRect();
+    return x >= rect.left - PROXIMITY_THRESHOLD && x <= rect.right + PROXIMITY_THRESHOLD &&
+           y >= rect.top - PROXIMITY_THRESHOLD && y <= rect.bottom + PROXIMITY_THRESHOLD;
+  }
+  let moveRAF = null;
+  let onAnimationEnd = null;
+  let onAnimationLoop = null;
+  let onAnimationTick = null;
+  let reversed = false;
+  let suppressNextClick = false;
+  let paused = false;
+  let isPointerDown = false;
+
+  function setAnimation(name, onEnd, isReversed) {
+    currentAnimation = ANIMATIONS.find(animation => animation.name === name);
+    frameIndex = 0;
+    onAnimationEnd = onEnd || null;
+    reversed = !!isReversed;
+  }
+
+  function applyPosition() {
+    wrap.style.left = posX + 'px';
+    wrap.style.top = posY + 'px';
+  }
+
+  function moveToEased(targetX, targetY, speed, onArrival) {
+    cancelAnimationFrame(moveRAF);
+    const startX = posX;
+    const startY = posY;
+    const dist = Math.hypot(targetX - startX, targetY - startY);
+    if (dist === 0) { if (onArrival) onArrival(); return; }
+    const duration = dist / speed;
+    let elapsed = 0;
+    let last = null;
+    function step(time) {
+      if (last === null) last = time;
+      elapsed += (time - last) / 1000;
+      last = time;
+      if (elapsed >= duration) {
+        posX = targetX;
+        posY = targetY;
+        applyPosition();
+        if (onArrival) onArrival();
+        return;
+      }
+      const t = elapsed / duration;
+      const eased = 1 - (1 - t) * (1 - t) * (1 - t);
+      posX = startX + (targetX - startX) * eased;
+      posY = startY + (targetY - startY) * eased;
+      applyPosition();
+      moveRAF = requestAnimationFrame(step);
+    }
+    moveRAF = requestAnimationFrame(step);
+  }
+
+  function moveTo(targetX, targetY, speed, onArrival) {
+    cancelAnimationFrame(moveRAF);
+    let last = null;
+    function step(time) {
+      if (last === null) last = time;
+      const dt = (time - last) / 1000;
+      last = time;
+      const dx = targetX - posX;
+      const dy = targetY - posY;
+      const dist = Math.hypot(dx, dy);
+      const move = speed * dt;
+      if (dist <= move || dist === 0) {
+        posX = targetX;
+        posY = targetY;
+        applyPosition();
+        if (onArrival) onArrival();
+        return;
+      }
+      posX += dx / dist * move;
+      posY += dy / dist * move;
+      applyPosition();
+      moveRAF = requestAnimationFrame(step);
+    }
+    moveRAF = requestAnimationFrame(step);
+  }
+
+  let currentState = null;
+
+  function transitionTo(state, ...args) {
+    if (currentState) currentState.deactivate();
+    currentState = state;
+    currentState.activate(...args);
+  }
+
+  const SittingState = {
+    // withTransition replays the stand->sit animation when arriving from a move;
+    // the initial sit (and re-entries) skip it and go straight to the idle loop.
+    LOOPS_BEFORE_SLEEP: 3,
+    activate(withTransition) {
+      this.loopCount = 0;
+      onAnimationLoop = () => {
+        this.loopCount++;
+        if (this.loopCount >= this.LOOPS_BEFORE_SLEEP) transitionTo(SleepingState);
+      };
+      if (withTransition) {
+        setAnimation('sit_to_stand', () => setAnimation('sit'), true);
+      } else {
+        setAnimation('sit');
+      }
+    },
+    deactivate() {
+      onAnimationLoop = null;
+    },
+    onClick(event) {
+      if (isCloseToImage(event.clientX, event.clientY)) return;
+      transitionTo(StandingUpState, event.clientX, event.clientY);
+    }
+  };
+
+  const SleepingState = {
+    activate() {
+      setAnimation('sit_to_sleep', () => setAnimation('sleep'));
+    },
+    deactivate() {},
+    onClick(event) {
+      transitionTo(WakingUpState);
+    }
+  };
+
+  const WakingUpState = {
+    activate() {
+      setAnimation('sleep_to_sit', () => transitionTo(SittingState));
+    },
+    deactivate() {},
+    onClick(event) {}
+  };
+
+  const CatchState = {
+    activate(targetX, targetY, pointerType) {
+      this.catchX = targetX;
+      this.catchY = targetY;
+      this.isTouch = pointerType === 'touch';
+      direction = targetX < posX ? -1 : 1;
+      setAnimation('sit_to_crawl', () => {
+        onAnimationLoop = () => this.crawlTo(this.catchX, this.catchY);
+        setAnimation('crawl');
+        this.crawlTo(this.catchX, this.catchY);
+      });
+    },
+    crawlTo(targetX, targetY) {
+      const dx = targetX - posX;
+      const dy = targetY - posY;
+      const dist = Math.hypot(dx, dy);
+      direction = dx < 0 ? -1 : 1;
+      if (dist <= CATCH_STOP_DISTANCE) {
+        this.finish();
+        return;
+      }
+      const ratio = (dist - CATCH_STOP_DISTANCE) / dist;
+      moveToEased(posX + dx * ratio, posY + dy * ratio, SPEED_CRAWL, () => this.finish());
+    },
+    finish() {
+      onAnimationLoop = null;
+      cancelAnimationFrame(moveRAF);
+      paused = true;
+      this.pauseTimer = setTimeout(() => {
+        this.pauseTimer = null;
+        paused = false;
+        const cursorMoved = Math.hypot(pointerX - this.catchX, pointerY - this.catchY) > 50;
+        if (cursorMoved && !(this.isTouch && isPointerDown)) {
+          setAnimation('crawl_to_sit', () => transitionTo(SittingState));
+        } else {
+          transitionTo(JumpState, this.catchX, this.catchY, this.isTouch);
+        }
+      }, 2000);
+    },
+    deactivate() {
+      onAnimationLoop = null;
+      cancelAnimationFrame(moveRAF);
+      if (this.pauseTimer) { clearTimeout(this.pauseTimer); this.pauseTimer = null; }
+      paused = false;
+    },
+    onClick(event) {}
+  };
+
+  const JumpState = {
+    activate(catchX, catchY, isTouch) {
+      const animation = ANIMATIONS.find(a => a.name === 'catch');
+      const targetX = catchX + 8;
+      const targetY = catchY + 8;
+      const dx = (targetX - posX) / animation.frames.length;
+      const dy = (targetY - posY) / animation.frames.length;
+      direction = targetX < posX ? -1 : 1;
+      this.isTouch = isTouch;
+      onAnimationTick = () => {
+        posX += dx;
+        posY += dy;
+        applyPosition();
+      };
+      setAnimation('catch', () => transitionTo(CatchToSitState, this.isTouch));
+    },
+    deactivate() { onAnimationTick = null; },
+    onClick(event) {}
+  };
+
+  const CatchToSitState = {
+    activate(isTouch) {
+      if (!isTouch) {
+        document.body.style.cursor = 'none';
+        document.addEventListener('pointermove', function showCursor(e) {
+          if (e.pointerType === 'mouse') {
+            document.body.style.cursor = '';
+            document.removeEventListener('pointermove', showCursor);
+          }
+        });
+      }
+      setAnimation('catch_to_sit', () => transitionTo(SittingState));
+    },
+    deactivate() {},
+    onClick(event) {}
+  };
+
+  const HangingState = {
+    activate() {
+      setAnimation('sit_to_hang', () => setAnimation('hang'));
+    },
+    deactivate() {},
+    onClick(event) {}
+  };
+
+  const HangingReleaseState = {
+    activate() {
+      const animation = ANIMATIONS.find(a => a.name === 'sit_to_hang');
+      const dropPerFrame = stage.getBoundingClientRect().height / animation.frames.length;
+      onAnimationTick = () => {
+        posY += dropPerFrame;
+        applyPosition();
+      };
+      setAnimation('sit_to_hang', () => transitionTo(SittingState), true);
+    },
+    deactivate() {
+      onAnimationTick = null;
+    },
+    onClick(event) {}
+  };
+
+  const StandingUpState = {
+    // Plays the stand-up animation once, then heads to the click target.
+    // Clicks during the animation just re-target without restarting it.
+    activate(targetX, targetY) {
+      this.targetX = targetX;
+      this.targetY = targetY;
+      setAnimation('sit_to_stand', () => {
+        transitionTo(MovingState, this.targetX, this.targetY);
+      });
+    },
+    deactivate() {},
+    onClick(event) {
+      this.targetX = event.clientX;
+      this.targetY = event.clientY;
+    }
+  };
+
+  const MovingState = {
+    activate(targetX, targetY) {
+      setAnimation('run');
+      this.runTo(targetX, targetY);
+    },
+    deactivate() {
+      cancelAnimationFrame(moveRAF);
+    },
+    onClick(event) {
+      // already standing/running: just re-target without replaying the stand-up
+      this.runTo(event.clientX, event.clientY);
+    },
+    runTo(targetX, targetY) {
+      direction = targetX < posX ? -1 : 1;
+      moveTo(targetX, targetY, SPEED_RUN, () => transitionTo(SittingState, true));
+    }
+  };
+
+  function tick() {
+    const realIndex = reversed ? currentAnimation.frames.length - 1 - frameIndex : frameIndex;
+    const frame = currentAnimation.frames[realIndex];
+    stage.src = frame.url;
+    if (direction === 1) {
+      stage.style.transform = 'translate(' + (-frame.pivot.x) + 'px, ' + (-frame.pivot.y) + 'px)';
+    } else {
+      stage.style.transform = 'translate(' + frame.pivot.x + 'px, ' + (-frame.pivot.y) + 'px) scaleX(-1)';
+    }
+    if (onAnimationTick) onAnimationTick();
+    if (paused) return;
+    frameIndex++;
+    if (frameIndex >= currentAnimation.frames.length) {
+      if (onAnimationEnd) {
+        const callback = onAnimationEnd;
+        onAnimationEnd = null;
+        callback();
+      } else {
+        frameIndex = 0;
+        if (onAnimationLoop) onAnimationLoop();
+      }
+    }
+  }
+
+  function start() {
+    transitionTo(SittingState);
+    applyPosition();
+    tick();
+    setInterval(tick, 1000 / 12);
+
+    document.addEventListener('pointerdown', event => {
+      const rect = stage.getBoundingClientRect();
+      if (event.clientX < rect.left || event.clientX > rect.right ||
+          event.clientY < rect.top  || event.clientY > rect.bottom) return;
+
+      const startX = event.clientX;
+      const startY = event.clientY;
+      let dragging = false;
+
+      function onMove(event) {
+        if (!dragging) {
+          if (Math.hypot(event.clientX - startX, event.clientY - startY) < 5) return;
+          dragging = true;
+          transitionTo(HangingState);
+        }
+        posX = event.clientX;
+        posY = event.clientY;
+        applyPosition();
+      }
+
+      function onUp() {
+        document.removeEventListener('pointermove', onMove);
+        if (dragging) {
+          suppressNextClick = true;
+          transitionTo(HangingReleaseState);
+        }
+      }
+
+      document.addEventListener('pointermove', onMove);
+      document.addEventListener('pointerup', onUp, { once: true });
+    });
+
+    document.addEventListener('pointermove', event => {
+      pointerX = event.clientX;
+      pointerY = event.clientY;
+    });
+
+    document.addEventListener('pointerdown', () => { isPointerDown = true; });
+    document.addEventListener('pointerup', () => { isPointerDown = false; });
+    document.addEventListener('pointercancel', () => { isPointerDown = false; });
+
+    document.addEventListener('pointerdown', event => {
+      if (currentState !== SittingState) return;
+      const startX = event.clientX;
+      const startY = event.clientY;
+      let moved = false;
+      const pointerType = event.pointerType;
+      const holdTimer = setTimeout(() => {
+        if (moved || currentState !== SittingState) return;
+        suppressNextClick = true;
+        transitionTo(CatchState, startX, startY, pointerType);
+      }, 300);
+      function onMove(e) {
+        if (Math.hypot(e.clientX - startX, e.clientY - startY) > 10) moved = true;
+      }
+      function onUp() {
+        clearTimeout(holdTimer);
+        document.removeEventListener('pointermove', onMove);
+      }
+      document.addEventListener('pointermove', onMove);
+      document.addEventListener('pointerup', onUp, { once: true });
+    });
+
+    document.addEventListener('click', event => {
+      if (suppressNextClick) {
+        suppressNextClick = false;
+        return;
+      }
+      currentState.onClick(event);
+    });
+  }
+</script>
